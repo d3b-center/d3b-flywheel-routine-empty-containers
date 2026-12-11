@@ -17,10 +17,17 @@
 #       to avoid touching any current/simultaneous uploads
 #
 
+import argparse
 import flywheel
 from datetime import datetime, timedelta
 import os
 import pandas as pd
+
+parser = argparse.ArgumentParser(description="Delete empty Flywheel containers created more than 24 hours ago.")
+parser.add_argument("--dry-run", action=argparse.BooleanOptionalAction, default=True,
+                    help="only log what would be deleted (default); pass --no-dry-run to delete")
+args = parser.parse_args()
+print("DRY RUN: nothing will be deleted" if args.dry_run else "DELETE MODE: empty containers will be deleted")
 
 fw = flywheel.Client(os.getenv("FLYWHEEL_API_TOKEN"))
 
@@ -66,7 +73,13 @@ file_view = fw.View(
     sort=False,
 )
 
-def delete_empty_containers(fw,df):
+def remove(kind, delete, container_id, label, dry_run):
+    print(f"    {'WOULD DELETE' if dry_run else 'DELETING'} {kind} {label} ({container_id})")
+    if not dry_run:
+        delete(container_id)
+
+
+def delete_empty_containers(fw,df,dry_run=True):
     for ind,row in df.iterrows():
         null_acq = 0
         null_ses = 0
@@ -78,11 +91,11 @@ def delete_empty_containers(fw,df):
         if pd.isna(row['file.name']):
             null_file = 1
         if (null_ses == 1) and (null_acq==1): # empty subject
-            fw.delete_subject(row['subject.id'])
+            remove('subject', fw.delete_subject, row['subject.id'], row['subject.label'], dry_run)
         elif (null_ses == 0) and (null_acq==1): # empty session
-            fw.delete_session(row['session.id'])
+            remove('session', fw.delete_session, row['session.id'], row['session.label'], dry_run)
         elif (null_ses == 0) and (null_acq==0) and (null_file==1): # empty acquisition
-            fw.delete_acquisition(row['acquisition.id'])
+            remove('acquisition', fw.delete_acquisition, row['acquisition.id'], row['acquisition.label'], dry_run)
 
 
 now = datetime.now()
@@ -115,8 +128,8 @@ for project in fw.projects.iter():
         # find and delete empty containers based on missing values
         empty_containers = full_df[full_df['file.name'].isnull()].drop_duplicates() # includes empty acquisitions, sessions, & subjects
         if not empty_containers.empty:
-            print(f'    DELETING EMPTY CONTAINERS')
-            delete_empty_containers(fw,empty_containers)
+            print(f'    EMPTY CONTAINERS FOUND')
+            delete_empty_containers(fw,empty_containers,args.dry_run)
         else:
             print(f'    NO EMPTY CONTAINERS FOUND')
 
